@@ -529,4 +529,353 @@ const codigo=JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(ne
 st.remove();document.getElementById('pl').remove();for(const t of codigo){const s=document.createElement('script');s.textContent=t;document.body.appendChild(s)}}
 catch(e){st.textContent='Não foi possível abrir. Use um navegador atualizado.'}})();
 </script>
+<!-- ===== INCREMENTO: JARVIS NARRADOR (início) =====
+     Cole este bloco inteiro no index.html do Radar SST, imediatamente antes de </body>.
+     Para remover, apague do marcador de início ao de fim. -->
+<style>
+#jv{position:fixed;right:14px;bottom:14px;z-index:30;width:min(380px,calc(100vw - 28px));background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 12px 40px #0004;padding:10px}
+#jv .b{display:flex;flex-wrap:wrap;gap:6px}#jv select{font-size:12px;padding:4px 6px;max-width:100%}#jv button,.jvb{font-size:12px;padding:5px 10px}#jv-t{max-height:34vh;overflow:auto;font-size:13px;line-height:1.55;margin:0 0 8px}#jv-t:empty{display:none}#jv-t h4{margin:6px 0 2px}
+.jvb{margin:4px 0 8px}.jvc{display:block;margin:10px 0 0 auto;font-size:12px;padding:4px 10px}.jv-ativo{outline:3px solid var(--pri);outline-offset:4px;border-radius:18px}@media print{#jv,.jvb,.jvc{display:none}}
+</style>
+
+<aside id="jv" aria-label="Comentários do Jarvis">
+<div id="jv-t" aria-live="polite"></div><div class="b">
+<button class="pri" data-j="este">🎙 Jarvis, comente</button><button data-j="tudo">Resumo geral</button>
+<button data-j="auto" aria-pressed="false">Automático: não</button><button data-j="parar">Parar</button>
+<select id="jv-voz" aria-label="Voz do Jarvis" hidden></select></div>
+<small id="jv-aviso" class="m" hidden>A voz Antonio Online fica disponível no Microsoft Edge.</small>
+</aside>
+
+<script>
+/* Jarvis narrador do Radar SST: comenta cada bloco conforme os filtros aplicados.
+   Lê apenas o que já está na tela. Não envia dados a nenhum servidor. */
+(()=>{
+'use strict';
+if(window.JarvisRadar)return;
+
+const CFG={tratamento:'Professor',velocidade:1.02,tom:1,falarNomesDeEmpresas:false,baseMinima:100};
+
+/* ---------- leitura da tela ---------- */
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const txt=(e)=>e?e.textContent.replace(/\s+/g,' ').trim():'';
+const t=(s,r)=>txt($(s,r));
+const num=s=>{const m=String(s).match(/-?\d[\d.]*(,\d+)?/);return m?+m[0].replace(/\./g,'').replace(',','.'):NaN};
+const br=(n,d=0)=>n.toLocaleString('pt-BR',{maximumFractionDigits:d});
+const minus=s=>!s||/^[A-ZÀ-Ú]{2}|^R\$|^NR/.test(s)?s:s[0].toLocaleLowerCase('pt-BR')+s.slice(1);
+const juntar=a=>a.length<2?(a[0]||''):a.slice(0,-1).join(', ')+' e '+a[a.length-1];
+const semCodigo=s=>s.replace(/^\d{2} · /,'');
+const ponto=s=>!s?'':/[.!?…]$/.test(s)?s:s+'.';
+const minus2=s=>minus(s);
+const temFiltro=k=>!!$(`#v .sel button[data-rm="${k}"]`);
+const aba=()=>$('#nav button.on')?.dataset.t||'central';
+
+function filtros(){
+  const setor=window.SET?window.SET.nome:'Geral';
+  if(aba()==='vac'||aba()==='foco'){
+    const sels=$$('#v select').map(s=>s.selectedOptions[0]?.text).filter(x=>x&&x!=='Todos');
+    return {setor,lista:sels,acidentes:null,empresas:null};
+  }
+  const lista=$$('#v .sel button[data-rm]').filter(b=>b.dataset.rm!=='*').map(b=>txt(b).replace('✕','').trim());
+  const res=$$('#v .sel .res b').map(b=>num(txt(b)));
+  return {setor,lista,acidentes:res[0]??null,empresas:res[1]??null};
+}
+
+/* ---------- contexto: dito só quando muda ---------- */
+function abertura(){
+  const f=filtros();
+  if(f.acidentes==null)return '';
+  const onde={reg:v=>'região de '+v,mun:v=>v,atv:v=>v.replace(/^\d{2} · /,''),porte:v=>'porte '+v.toLocaleLowerCase('pt-BR')};
+  const partes=$$('#v .sel button[data-rm]').filter(b=>b.dataset.rm!=='*').map(b=>{
+    const k=b.dataset.rm,v=txt(b).replace('✕','').trim().replace(/^[^:]+: /,'');
+    return onde[k]?onde[k](v):minus(v)});
+  if(f.setor!=='Geral')partes.push(f.setor==='Indústria'?'só indústria':'só construção civil');
+  const rec=partes.length?'filtrando '+juntar(partes):'no estado inteiro';
+  if(!f.acidentes)return `${rec}, não há acidentes registrados.`;
+  return `${rec}: ${br(f.acidentes)} acidentes e ${br(f.empresas)} empresas.`+
+    (f.acidentes<CFG.baseMinima?' Base pequena: trate como indício.':'');
+}
+let ditoAntes=null;
+const jaDito=new Map(); /* implicação -> card que a disse */
+function inedito(frase,el){const k=nomeCard(el);if(!jaDito.has(frase))jaDito.set(frase,k);return jaDito.get(frase)===k?frase:''}
+const maiuscula=s=>s?s[0].toLocaleUpperCase('pt-BR')+s.slice(1):s;
+function compor(corpo){
+  const chave=JSON.stringify(filtros())+aba();
+  if(chave===ditoAntes)return corpo;
+  ditoAntes=chave;
+  const a=abertura(),trat=CFG.tratamento;
+  if(a)return `${trat?trat+', '+a:maiuscula(a)} ${corpo}`;
+  return trat?`${trat}, vamos à leitura. ${corpo}`:corpo;
+}
+
+/* ---------- análise de cada card: leitura + implicação ---------- */
+const CARTOES='#v article.pf, #v .g > .c, #v .c.vrank, #v > .c, #v #erw .c, #v .g.wide > .c, #v section.fzb';
+const nomeCard=el=>el.querySelector('.er-top')?'Radar de indicadores':el.querySelector('.filtros:not(.mini)')&&el.querySelector('.eixos')?'Mapa de eixos':(t('h3,h4',el)||t('.m',el)||(el.matches('.rank')?'Ranking de segmentos':el.matches('.lei')?t('small',el):el.querySelector('.camadas')?'Mapa':el.querySelector('fieldset')?'Perguntas ao RH':'Painel')).replace(/^\d+ · /,'').replace(/^\d+\. /,'');
+const itens=(el,sel,n,v='b')=>$$(sel,el).slice(0,n).map(x=>[t('span',x),t(v,x)]);
+const pct=(a,b)=>b?Math.round(a/b*100):0;
+const art=n=>/^(Mão|Perna|Cabeça|Coluna)$/.test(n)?'a':'o';
+const primeira=s=>s.split(/(?<=[.!?])\s+/)[0];
+
+/* o que cada recorte de acidente sugere fazer */
+const IMPLICA={
+  'Trajeto':'O deslocamento pede agenda própria, além do chão de fábrica.','Motocicleta':'Segurança viária deve entrar na proposta.',
+  'Corte ou ferida':'Aponta para proteção de máquinas e mãos.','Fratura':'São lesões de afastamento longo, com peso no custo.',
+  'Máquina':'A NR-12 é a porta de entrada.','Dedo':'A NR-12 é a porta de entrada.','Mão':'A NR-12 é a porta de entrada.'};
+
+function barras(el){
+  const a=itens(el,'button.hb2',3);if(!a.length)return '';
+  const titulo=nomeCard(el);
+  const [x,y]=a,px=num(x[1]),py=y?num(y[1]):0;
+  if(/Gravidade/.test(titulo)){
+    const g=$$('button.hb2',el).filter(b=>/grave|Óbito/.test(t('span',b)));
+    return g.length?`Severidade: ${juntar(g.map(b=>minus(t('span',b))+' em '+t('b',b)))}. É o argumento que mais pesa na conversa com a diretoria.`
+      :'Não há registro de caso potencialmente grave aqui.';}
+  if(/Faixa/.test(titulo)){
+    const [f,g]=itens(el,'button.hb2',9).sort((p,q)=>num(q[1])-num(p[1])),nome=v=>v.replace('–',' a ').replace('Até','até');
+    return `Por idade, o grupo ${nome(f[0])} lidera com ${f[1]}`+(g?`, seguido de ${nome(g[0])}, com ${g[1]}`:'')+'.';}
+  if(x[0]==='Não informado'||y?.[0]==='Não informado'){
+    const sem=x[0]==='Não informado'?x:y,com=x[0]==='Não informado'?y:x;
+    return `${com?com[0]+' responde por '+com[1]+', mas ':''}${sem[1]} não informam o dado. Não basearia decisão nisso.`;}
+  const forca=!y||px>=2*py?`${x[0]} domina, com ${x[1]}`:`${x[0]}, com ${x[1]}, e ${minus(y[0])}, com ${y[1]}, dividem a frente`;
+  const abre={'Tipo de acidente':'No tipo de acidente','Natureza da lesão':'Nas lesões','O que causou':'Entre as causas','Ocupação':'Entre as ocupações'}[titulo]||titulo;
+  const nota=IMPLICA[x[0]]?inedito(IMPLICA[x[0]],el):px<15?inedito('O quadro é pulverizado, sem um fator único.',el):'';
+  return `${abre}, ${minus(forca)}.`+(nota?' '+nota:'');
+}
+
+const REGRAS=[
+['.detalhe',el=>{
+  const oferta=t('h3',el).replace(/^Oferecer /,''),n=num(t('.tres > div:nth-child(2) b',el)),total=filtros().empresas;
+  const g=/^(NR|Tríplice)/.test(oferta)?'a':'o';
+  if(!n)return `Sem alvo para ${g} ${oferta} neste recorte. Vale testar outro produto.`;
+  const chip=c=>{const b=$(`.toca button[data-f="${c}"]`,el);return b?txt(b).replace(t('b',b),'').trim():''};
+  const foco=[!temFiltro('atv')&&chip('atv'),!temFiltro('mun')&&chip('mun')].filter(Boolean);
+  return `${maiuscula(g)} ${oferta} tem ${br(n)} empresas em aberto`+(total?`, ${pct(n,total)}% do recorte`:'')+'.'+(foco.length?` Eu priorizaria ${juntar(foco)}.`:'');}],
+['.res-d',el=>{const [r,tot]=(t('.como',el).match(/\d+/g)||[0,6]).map(Number);
+  return r?`Diagnóstico com ${r} de ${tot} eixos e média ${t('.notaG b',el)}. A proposta deve começar pelo eixo mais baixo.`
+    :'Diagnóstico ainda sem respostas, portanto sem leitura possível.';}],
+['fieldset',()=>'Oito perguntas ao RH transformam a visita em diagnóstico, e não em apresentação de catálogo.'],
+['.rank',el=>{
+  const vol=$('[data-sego="vol"]',el)?.classList.contains('on');
+  const r=$$('li button',el).slice(0,2).map(b=>{const i=t('small',b);return {nome:t('span',b).replace(i,''),ac:num(i),emp:num(i.split('·')[1]||''),taxa:num(t(':scope > b',b))}});
+  const [a,b]=r;if(!a)return 'Não há base para ranquear segmentos.';
+  if(vol)return `Em volume, ${a.nome} lidera com ${br(a.ac)} casos`+(b?`, contra ${br(b.ac)} de ${b.nome}`:'')+'. É onde há mais escala.';
+  const fraco=a.taxa>200||a.ac<CFG.baseMinima||a.emp<30;
+  return `Em intensidade, ${a.nome} lidera`+(b&&b.taxa?`, com ${br(a.taxa/b.taxa,1)} vezes a taxa de ${b.nome}`:'')+'. '+
+    (fraco?'A base não sustenta a taxa; conferiria antes de usar.':'Intensidade indica urgência; volume indica mercado.');}],
+['.camadas',el=>{const c=t('.camadas button.on',el),f=$$('.lgd span',el).map(txt).filter(x=>!/sem dado/.test(x)).pop();
+  return `O mapa mostra ${minus(c||'acidentes')}`+(f?`; a faixa mais alta vai de ${f.replace('–',' a ')}`:'')+'. Serve para desenhar rota de visitas.';}],
+['.kp',el=>{const k={};$$('.kp button',el).forEach(b=>k[t('small',b)]=num(t('b',b)));
+  const s=k['Sem cobertura'],e=k['Empresas'],tx=k['Por mil trabalhadores'],p=[];
+  if(isFinite(tx))p.push(`${br(tx,1)} acidentes por mil trabalhadores`);
+  if(e&&isFinite(s))p.push(`${pct(s,e)}% das empresas sem cobertura registrada`);
+  return p.length?`O retrato local: ${juntar(p)}.`:'';}],
+['.vg',el=>{const v=$$('button.vl',el).map(b=>[t('span',b),num(t('b',b)),t('b',b)]).filter(x=>!isNaN(x[1])).sort((a,b)=>a[1]-b[1])[0];
+  return v?`Na imunização, o elo fraco é ${v[0]}, em ${v[2]}. Como é estimativa, validaria antes de propor campanha.`:'';}],
+['.fig',el=>{const m=txt(el).match(/(Dedo|Mão|Pé|Joelho|Perna|Braço|Cabeça|Olho|Ombro|Coluna|Punho|Tornozelo)\s?(\d+%)/);
+  return m?`${maiuscula(art(m[1]))} ${minus(m[1])} é a parte mais atingida, ${m[2]} dos casos. `+inedito(IMPLICA[m[1]]||'Vale revisar o EPI dessa região.',el):'';}],
+['.cols-g',el=>{const a=itens(el,'button.hb2',3);
+  return a.length?`Distribuição anual: ${juntar(a.map(x=>x[0]+', '+x[1]))}. Os anos têm coberturas diferentes, então isso não mede tendência.`:'';}],
+['.alerta',el=>{const al=$('.al.on',el),acao=t('.passos > li:nth-child(3) p b',el);if(!al)return '';
+  return `Prioridade: ${minus(t('b',al))}, ${t('strong',al)} dos casos.`+(acao?` Ação imediata: ${ponto(minus(acao))}`:'');}],
+['.lei',el=>`${t('small',el)}: ${ponto(minus2(t('b',el)))} Fundamento em ${ponto(t(':scope > span',el))}`],
+['.conta',el=>{const d=$$('.conta dd',el).map(txt);
+  return d.length>3?`A multa possível vai de ${d[0].replace(' a ',' até ')}, frente a ${d[d.length-1]} de um PGR mediano. A conta favorece a prevenção.`:'';}],
+['.grande',el=>{const g=t('.grande b',el),top=t('.perd li button span',el);
+  return g?`A perda simulada é de ${g} por ano`+(top?`, com ${top} no topo`:'')+'. Use como ordem de grandeza, não como valor apurado.':'';}],
+['.temps',el=>{const q=$('.temps button',el);if(!q)return '';const n=num(t('b',q)),sv=num(t('small',q).split('·')[1]||'');
+  return n?`Há ${br(n)} empresas quentes, e ${pct(sv,n)}% nunca compraram. É aquisição, mais que renovação.`:'Nenhuma empresa quente neste recorte.';}],
+['.comp',el=>{const c=$$('table tr:nth-child(2) td',el).map(txt);
+  return c.length>6?`${c[0]} encabeça a lista, `+(num(c[6])?`com ${c[6]} empresas quentes sem venda`:'sem empresas quentes pendentes')+` e ${c[4]} de clientes.`:'';}],
+['.rk2',el=>{const b=$('.rk2',el),s=t('small',b),f=filtros().acidentes;
+  const livre=!$('#v .sel button[data-rm]:not([data-rm="*"])');
+  return `${t('span',b).replace(s,'')} é o local com mais casos: ${t('b',b)}`+(livre&&f?`, ${pct(num(t('b',b)),f)}% do total`:'')+'.';}],
+['table.pro',el=>{const l=$('table.pro td',el)?.closest('tr');
+  return l?`Melhor combinação para prospectar: ${t('td:nth-child(2) b',l)} em ${t('td:nth-child(2) small',l)}, índice ${t('.pot b',l)} de 100.`:'';}],
+['.base',el=>`A base exportável soma ${t('.bn b',el)} ${num(t('.bn b',el))===1?'empresa':'empresas'}. Definiria o porte conforme a capacidade da equipe.`],
+['.pers-g',el=>{const q={};$$('.pers-g > div',el).forEach(d=>q[t('small',d)]={v:t('b',d),p:t('span',d).match(/\d+%/)?.[0]});
+  const o=q['Ocupação'],c=q['Causa'];
+  return o?.p?`Perfil mais exposto: ${minus(o.v)}, ${o.p} dos registros`+(c?.p?`, com ${minus(c.v)} como principal causa`:'')+'.':'';}],
+['.perfil-e',el=>{const p=$$('.perfil-e > div b',el).map(b=>semCodigo(txt(b))),q=txt(el).match(/([\d.]+) empresas têm esse perfil \(([\d,]+%)/);
+  return p.length?`O alvo típico é ${p.slice(0,2).join(', porte ')}`+(q?`: ${q[1]} ${q[1]==='1'?'empresa':'empresas'}, ${q[2]} do grupo`:'')+'. Permite abordagem padronizada.':'';}],
+['.recs',el=>{const li=$('ol.recs > li',el);
+  return li?`A frente de maior alcance é ${ponto(minus(t(':scope > b',li)))} Atinge ${t(':scope > strong',li).replace(/\s*empresas$/,'')} empresas.`:'';}],
+['.fun',el=>{const a=itens(el,'button.fun',2);
+  return a.length?`A receita se concentra em ${a[0][0]}, ${a[0][1]}`+(a[1]?`; ${a[1][0]} vem depois, com ${a[1][1]}`:'')+'.':'';}],
+['.estg',el=>{const re=$$('.estg',el).map(e=>num(t('button:nth-child(2) b',e))||0);
+  const n=re.reduce((a,b)=>a+b,0);
+  return n?`Há ${br(n)} ${n===1?'cliente':'clientes'} a reativar, a receita mais rápida de recuperar.`:'Não há clientes a reativar; o caminho aqui é conquistar novos.';}],
+['table.mat.cruz',el=>{const m=t('.lacuna ~ .lacuna',el).match(/^([\d.]+) de ([\d.]+) pares/);
+  return m?`${m[1]} de ${m[2]} combinações com acidentes não têm venda. Esse é o espaço de expansão.`:'Sem base para cruzar neste recorte.';}],
+['table.mat',el=>t('.lacuna',el).replace('Maior lacuna:','A maior lacuna:')],
+['table.pft',el=>{const c=$$('table tr:nth-child(2) td',el).map(txt);if(c.length<7)return '';
+  const quem=CFG.falarNomesDeEmpresas?c[0]:`uma empresa de ${minus(c[2])} em ${c[1].replace(/\s*\(\+\d+\)/,'')}`;
+  return `Primeira da fila: ${quem}, prioridade ${c[6]}. Os acidentes citados são do local e segmento, não necessariamente dela.`;}],
+['.hb2',barras],
+['.vrank',el=>{const a=$$('button.rk',el).slice(0,2).map(b=>[t('span',b).replace(t('small',b),'').trim(),t('b',b),t('s',b)]);
+  return a.length?`As maiores lacunas: ${juntar(a.map(x=>`${x[0]}, em ${x[1]}`))}. Campanha deve começar por aí.`:'';}],
+['button.vbar.vm',el=>`Os pontos críticos são ${juntar(itens(el,'button.vbar',3).map(x=>x[0]+', com '+x[1]))}.`],
+['button.vbar',el=>{const a=itens(el,'button.vbar',2);
+  return a.length?`Neste município, priorizaria ${a[0][0]}, em ${a[0][1]}`+(a[1]?`, e depois ${a[1][0]}, em ${a[1][1]}`:'')+'.':'';}],
+['.leg + .nt',()=>'O mapa separa os municípios pela distância até a meta; os vermelhos definem a prioridade.'],
+['.k',el=>{const r=t('.m',el).split(' · ').pop(),v=t('.k',el),d=t('.delta',el);
+  if(/^meta/.test(d))return `${r} está em ${v}, ${br(num(d)-num(v),1)} pontos abaixo da ${d.replace('meta','meta de')}.`;
+  if(/^de /.test(d))return `${v} ${d} municípios seguem abaixo da meta, ${pct(num(v),num(d))}% do total.`;
+  return `Em ${r}, ${v}: ${d}.`;}],
+['.fzk',el=>`${nomeCard(el).split(':')[0]}: `+$$('.fzk > div',el).map(d=>minus(t('small',d))+', '+t('strong',d)).join('; ')+'.'],
+['.fzl',el=>{const a=itens(el,'.fzl',2).map(x=>[semCodigo(x[0]),x[1]]);
+  return a.length?`${a[0][0]} lidera em ${minus(nomeCard(el))}, com ${a[0][1]}`+(a[1]?`, ante ${a[1][1]} de ${a[1][0]}`:'')+'.':'';}],
+['.er-top',()=>{const m=txt($('#v')).match(/(\d+) pontos · (\d+) pedem ação agora · (\d+) lacunas/);
+  return m?`De ${m[1]} indicadores, ${m[2]} exigem ação agora e ${m[3]} ainda são lacunas de medição.`:'';}],
+['.eixos',()=>'No radar, a proximidade do centro indica urgência; contorno tracejado, evidência fraca.'],
+['table',el=>/adulto/i.test(nomeCard(el))
+  ?'É o calendário recomendado ao adulto, útil para montar campanha. Não mede cobertura.'
+  :'Referência técnica das vacinas, com público e meta de cada uma.'],
+['.c svg',()=>'A série compara município e estado. O que importa é se a distância está abrindo ou fechando.']
+];
+
+let recorteDito=null;
+function analise(el){
+  const chaveRecorte=JSON.stringify(filtros())+aba();
+  if(chaveRecorte!==recorteDito){recorteDito=chaveRecorte;jaDito.clear()}
+  const r=REGRAS.find(([s])=>el.matches(s))||REGRAS.find(([s])=>el.querySelector(s));
+  let corpo='';
+  try{corpo=r?r[1](el):''}catch(e){console.warn('[Jarvis] card',r?.[0],e)}
+  if(corpo)return corpo;
+  /* a ressalva completa sai uma vez; nos demais cards, só o essencial */
+  const f=filtros(),pouco=f.acidentes!=null&&f.acidentes<CFG.baseMinima;
+  const aviso=pouco?'Amostra pequena demais para concluir; ampliaria o recorte.':'Sem dado suficiente para concluir.';
+  return inedito(aviso,el)||`${nomeCard(el)}: idem, amostra insuficiente.`;
+}
+
+/* ---------- blocos: cada um usa a análise do seu card principal ---------- */
+const BLOCOS={
+  'c-ofe':['O que oferecer','.detalhe'],'c-diag':['Raio-X da empresa','.res-d'],'c-mapa':['Segmentos','.rank'],
+  'c-aci':['Como acontece','.corpo'],'c-rec':['O que fazer','.alerta'],'c-cus':['Custo de não agir','.pf:has(.grande)'],
+  'c-pro':['Quem abordar','.term'],'c-per':['Perfil típico','.pf:has(.pers-g)'],'c-lis':['Lista para agir','.pf'],
+  'c-cor':['Cruzamentos','.pf'],'c-mer':['Cobertura e vendas','.pf'],
+  'vac':['Vacinação','.vrank'],'foco':['Focos estratégicos','.c:has(.er-top)']
+};
+const blocosDaTela=()=>aba()==='central'?$$('#v section.cap').map(e=>e.id).filter(i=>BLOCOS[i]):[aba()].filter(i=>BLOCOS[i]);
+const corpoBloco=id=>{const [,sel]=BLOCOS[id],raiz=$('#'+id)||$('#v'),el=$(sel,raiz);return el?analise(el):''};
+
+function comentar(id,comAbertura=true){
+  if(!BLOCOS[id])return null;
+  const corpo=corpoBloco(id);
+  return {id,titulo:BLOCOS[id][0],texto:comAbertura?compor(corpo):corpo};
+}
+const comentarCard=el=>({titulo:nomeCard(el),texto:compor(analise(el))});
+function analisar(el){
+  const c=comentarCard(el);
+  $$('.jv-ativo').forEach(e=>e.classList.remove('jv-ativo'));el.classList.add('jv-ativo');
+  mostrar([c]);
+}
+const contexto=(id)=>{
+  const ids=id?[id]:blocosDaTela();
+  return {aba:aba(),filtros:filtros(),abertura:maiuscula(abertura()),blocos:ids.map(i=>comentar(i,false)).filter(Boolean)};
+};
+/* resumo geral: contexto, oferta e prioridade */
+const resumo=()=>{
+  ditoAntes=null;
+  const ids=aba()==='central'?['c-ofe','c-rec']:blocosDaTela();
+  return compor(ids.map(corpoBloco).filter(Boolean).join(' '));
+};
+
+/* ---------- voz ---------- */
+const paraFala=s=>s
+  .replace(/R\$\s?([\d.,]+) (mi|milhões)\b/g,'$1 milhões de reais')
+  .replace(/R\$\s?([\d.,]+) mil\b/g,'$1 mil reais')
+  .replace(/R\$\s?([\d.,]+\d)/g,'$1 reais')
+  .replace(/\bNR-?\s?(\d+)/g,'N R $1').replace(/\bPGR\b/g,'P G R').replace(/\bPCMSO\b/g,'P C M S O')
+  .replace(/\bCATs\b/g,'cáts').replace(/p\.p\./g,'pontos percentuais')
+  .replace(/(\d)–(\d)/g,'$1 a $2').replace(/ · /g,', ').replace(/óbito\(s\)/g,'óbitos');
+
+/* voz: prefere as neurais masculinas em pt-BR; a escolha do usuário fica salva */
+let voz=null;
+const MASCULINA=/antonio|donato|fabio|humberto|julio|nicolau|valerio|daniel|felipe/i;
+const NATURAL=/natural|neural|premium|enhanced|aprimorad/i;
+const vozes=()=>speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
+const nota=v=>(/ant[oô]nio.*(online|natural)/i.test(v.name)?20:0)+(NATURAL.test(v.name)?4:0)+(MASCULINA.test(v.name)?3:0);
+const salva=()=>{try{return localStorage.getItem('jarvis-voz')}catch(e){return null}};
+function escolheVoz(){
+  const v=vozes().sort((a,b)=>nota(b)-nota(a));
+  voz=v.find(x=>x.name===salva())||v[0]||null;
+  const sel=document.getElementById('jv-voz');if(!sel)return;
+  sel.replaceChildren(...v.map(x=>new Option(x.name.replace(/^Microsoft |\s*-\s*Portuguese.*$/g,''),x.name,false,x===voz)));
+  sel.hidden=v.length<2;
+  const aviso=document.getElementById('jv-aviso');
+  if(aviso)aviso.hidden=!v.length||/ant[oô]nio/i.test(voz?.name||'');
+}
+if(window.speechSynthesis)speechSynthesis.addEventListener('voiceschanged',escolheVoz);
+
+function falar(s){
+  if(!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  /* Junta as frases para a fala correr sem pausas artificiais. As vozes "Online"
+     aceitam trechos longos; outras podem cortar, então recebem blocos menores. */
+  const limite=/online/i.test(voz?.name||'')?600:200;
+  const trechos=[];
+  for(const frase of paraFala(s).split(/(?<=[.!?])\s+/)){
+    const i=trechos.length-1;
+    if(i>=0&&trechos[i].length+frase.length<limite)trechos[i]+=' '+frase;else trechos.push(frase);
+  }
+  for(const trecho of trechos){
+    const u=new SpeechSynthesisUtterance(trecho);
+    u.lang='pt-BR';if(voz)u.voice=voz;u.rate=CFG.velocidade;u.pitch=CFG.tom;speechSynthesis.speak(u);
+  }
+}
+const parar=()=>window.speechSynthesis&&speechSynthesis.cancel();
+
+/* ---------- interface ---------- */
+let automatico=false,ultimoBloco=null,assinatura='';
+const cx=$('#jv');
+const saida=$('#jv-t');
+$('#jv-voz').addEventListener('change',e=>{try{localStorage.setItem('jarvis-voz',e.target.value)}catch(x){}escolheVoz();falar('Pronto, Professor. Passo a falar com esta voz.')});
+if(window.speechSynthesis)escolheVoz();
+
+function mostrar(itens){
+  saida.textContent='';
+  for(const c of itens){const h=document.createElement('h4'),p=document.createElement('div');h.textContent=c.titulo;p.textContent=c.texto;saida.append(h,p)}
+  saida.scrollTop=0;
+  falar(itens.map(c=>c.texto).join(' '));
+}
+function destacar(id){$$('.jv-ativo').forEach(e=>e.classList.remove('jv-ativo'));if(id)document.getElementById(id)?.classList.add('jv-ativo')}
+function visivel(){
+  const ids=blocosDaTela();if(aba()!=='central')return ids[0];
+  const meio=innerHeight/2;
+  return ids.filter(i=>$('#'+i).offsetParent).map(i=>{const r=$('#'+i).getBoundingClientRect();return [i,r.top<=meio&&r.bottom>=meio?0:Math.min(Math.abs(r.top-meio),Math.abs(r.bottom-meio))]})
+    .sort((a,b)=>a[1]-b[1])[0]?.[0];
+}
+function um(id){const c=comentar(id);if(!c)return;ultimoBloco=id;destacar(id);mostrar([c])}
+
+cx.addEventListener('click',e=>{
+  const b=e.target.closest('[data-j]');if(!b)return;const a=b.dataset.j;
+  if(a==='este')um(visivel());
+  if(a==='tudo'){destacar('');mostrar([{titulo:'Resumo geral',texto:resumo()}])}
+  if(a==='auto'){automatico=!automatico;b.textContent='Automático: '+(automatico?'sim':'não');b.setAttribute('aria-pressed',automatico);assinatura=JSON.stringify(filtros())+aba();if(automatico)um(visivel())}
+  if(a==='parar'){ditoAntes=null;jaDito.clear();parar();destacar('');saida.textContent=''}
+});
+
+function botoes(){
+  $$(CARTOES).forEach(card=>{if($(':scope > .jvc',card))return;
+    const b=document.createElement('button');b.type='button';b.className='jvc chip';
+    b.textContent='🎙 Analisar';b.setAttribute('aria-label','Jarvis analisa: '+nomeCard(card));
+    b.addEventListener('click',e=>{e.stopPropagation();analisar(card)});card.append(b)});
+  if(aba()!=='central')return;
+  $$('#v section.cap').forEach(s=>{if(!BLOCOS[s.id]||$('.jvb',s))return;
+    const b=document.createElement('button');b.className='jvb chip';b.type='button';b.textContent='🎙 Jarvis comenta este bloco';
+    b.onclick=()=>um(s.id);($('.cab',s)||s.firstElementChild).after(b)});
+}
+let espera;
+new MutationObserver(()=>{clearTimeout(espera);espera=setTimeout(()=>{
+  if(!$('#v'))return;botoes();
+  const agora=JSON.stringify(filtros())+aba();
+  if(automatico&&agora!==assinatura){assinatura=agora;
+    const ids=blocosDaTela();um(ids.includes(ultimoBloco)?ultimoBloco:visivel())}
+},700)}).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+botoes();
+
+window.JarvisRadar={config:CFG,contexto,resumo,comentarCard,comentar,blocos:blocosDaTela,falar,parar,paraFala};
+})();
+</script>
+<!-- ===== INCREMENTO: JARVIS NARRADOR (fim) ===== -->
 </body></html>
